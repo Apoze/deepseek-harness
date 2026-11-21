@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
 import { expect, it } from 'vitest'
-import { browserActions } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import { browserActions } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 
 const require = createRequire(import.meta.url)
 const built = fileURLToPath(new URL('../lib/types/', import.meta.url))

@@ -1,7 +1,7 @@
 /** DOM operations on the selected document in an agent-owned guest. */
 import { setTimeout as delay } from 'node:timers/promises'
 import type { WebContents } from 'electron'
-import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 import { z } from 'zod'
 import type { BrowserDevTools } from './browser-devtools.ts'
 import type { BrowserFrame, BrowserFrames } from './browser-frames.ts'

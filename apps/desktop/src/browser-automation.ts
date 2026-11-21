@@ -1,7 +1,7 @@
 /** Session-owned Chromium tab commands and their model-visible results. */
 import type { WebContents } from 'electron'
 import { z } from 'zod'
-import { parseBrowserAction, type BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import { parseBrowserAction, type BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 import { BrowserArtifacts, type BrowserInputFile } from './browser-artifacts.ts'
 import { BrowserDevTools } from './browser-devtools.ts'
 import type { DesktopBrowserGuests } from './browser-guests.ts'

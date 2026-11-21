@@ -25,6 +25,10 @@
     "./types": {
       "types": "./lib/types/types.d.ts"
     },
+    "./protocol": {
+      "types": "./lib/types/automation.d.ts",
+      "default": "./lib/automation.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
@@ -71,6 +75,7 @@
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
+    "lib/automation.js",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",

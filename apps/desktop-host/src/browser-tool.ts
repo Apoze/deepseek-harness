@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
-import { browserToolSchema, parseBrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import { browserToolSchema, parseBrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import type {} from '@deepseek-ai/dsh-tools'
 import { desktopBrowserSkill } from './browser-skill.ts'

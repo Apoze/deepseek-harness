@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import type { WebContents } from 'electron'
-import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 import type { BrowserArtifacts } from './browser-artifacts.ts'
 import type { BrowserDevTools } from './browser-devtools.ts'
 import { z } from 'zod'

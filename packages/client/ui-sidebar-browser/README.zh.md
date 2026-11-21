@@ -56,6 +56,8 @@ Client 插件可以调用 `ctx.sidebarRight.openTab('browser', { params: { url }
 
 ### 协议策略
 
+Desktop Host 与 Electron shell 通过包的 `./protocol` 入口共享浏览器自动化操作的 schema。
+
 地址解析器接受 HTTP 与 HTTPS，包括 loopback 目标。`file:` URL、脚本/data/blob 输入、内嵌凭据、DSH 应用自身 origin 和畸形地址会被拒绝。本地文件由 Document Preview 负责渲染。
 
 ### Iframe 载体

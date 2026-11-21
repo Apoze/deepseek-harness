@@ -1,5 +1,5 @@
 /** Native skill for visual and interactive testing with the Desktop Chromium tab. */
-import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 import type { SkillRegistration } from '@deepseek-ai/dsh-skill'
 
 const commands = {

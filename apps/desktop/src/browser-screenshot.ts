@@ -1,7 +1,7 @@
 /** Capture the displayed Chromium surface with a bounded lifetime. */
 import type { WebContents } from 'electron'
 import { z } from 'zod'
-import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser'
+import type { BrowserAction } from '@deepseek-ai/dsh-client-ui-sidebar-browser/protocol'
 import type { BrowserDevTools } from './browser-devtools.ts'
 import { elementBounds, screenshotBounds, type FrameSelection } from './browser-page.ts'
 
