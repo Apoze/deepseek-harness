@@ -151,6 +151,8 @@ Electron 拥有 `$DSH_HOME/profiles/desktop`。其 `dependencies` 包含 pnpm �
 
 只有主应用窗口启用 `<webview>`。guest 挂载必须匹配主进程签发的租约和分区；guest 保持 sandbox、context isolation 和 Web security，不启用 Node integration 或 guest preload。Browser IPC 监听只为应用文档创建。[Sidebar Browser](../../packages/client/ui-sidebar-browser/README.zh.md) 说明存储分组和 guest 限制；Host 鉴权仍独立于 URL 过滤而必需。
 
+在 Desktop 会话中，Agent 可以使用 `desktop_browser` 管理右侧栏中的 Chromium 标签页。内置的 `browser` 技能介绍全部 46 项操作，并指导 Agent 完成视觉检查和交互测试。它可以查看文档或 frame、填写表单、发送输入、等待页面变化、处理浏览器对话框、预览与传输文件，以及截图。工具会记录控制台和网络请求，并可生成性能跟踪、CPU 采样、堆比较和 Lighthouse 审计报告。使用 loopback 开发服务器即可交互测试本地 HTML。模型路由支持图像时，截图会保存为工具附件。捕获文件和下载归创建它们的标签页所有。使用 `frames` 返回的 frame ID，可在 iframe（包括跨源文档）中截取元素或向文件输入框上传文件。`dialog` 操作可以读取、回答或取消 Agent 控制标签页上的 JavaScript 文本提示框。
+
 `dsh-app://shell/` 无需联系 Host 即可提供打包的更新文档、脚本和样式。静态请求保留 GET/HEAD、路径范围和 MIME 处理；每个更新文档继续使用隔离 preload 和所属窗口的 IPC 校验。
 
 产品 UI 保留 Web 操作，包括通过共享认证 HTTP 路由执行的“打开方式…”。Desktop 使用 Web 的自动目录选择机制，并以共享 Web 模板的 bundle 列表初始化新 profile。

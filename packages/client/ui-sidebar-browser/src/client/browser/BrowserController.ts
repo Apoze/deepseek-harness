@@ -23,6 +23,7 @@ export interface BrowserControllerOptions {
   readonly signal: AbortSignal
   readonly applicationOrigin: string
   readonly initial: BrowserTabState | undefined
+  readonly automationRequest?: string | undefined
   readonly actions: BoundActions<BrowserStore>
   readonly createPage: BrowserPageFactory
   readonly openTab: (url: string) => void
@@ -46,6 +47,7 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     this.checkpoint = options.initial
     this.page = options.createPage({
       initial: options.initial,
+      automationRequest: options.automationRequest,
       persist: (state) => {
         if (this.disposed) return
         this.checkpoint = state
@@ -176,6 +178,7 @@ export interface BrowserMountRequest {
   readonly applicationOrigin: string
   readonly initial: BrowserTabState | undefined
   readonly initialUrl: string | undefined
+  readonly automationRequest?: string | undefined
   readonly openTab: (url: string) => void
 }
 

@@ -31,8 +31,8 @@ export type { BrowserAddressFailure, BrowserAddressResult, BrowserTarget } from 
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
-    /** Optional initial Browser URL. */
-    browser: { readonly url?: string }
+    /** Optional initial Browser URL and transient Desktop launch identity. */
+    browser: { readonly url?: string; readonly automationRequest?: string }
   }
 }
 
@@ -96,6 +96,28 @@ export function apply(ctx: Context): void {
   }
   if (desktop === undefined) installFrames(ctx, () => createIframePage)
   else ctx.inject(['workspaces'], (scope) => {
+    if (desktop.onAutomation !== undefined) {
+      const onAutomation = desktop.onAutomation
+      scope.effect(() => onAutomation((command) => {
+        const sessionId = command.sessionId as BrowserBodyProps['sessionId']
+        const sidebar = scope.sidebarRight
+        if (command.kind === 'preview') { sidebar.openResourceIn(sessionId, command.address); return }
+        if (command.kind === 'open') {
+          sidebar.openTabIn(sessionId, 'browser', {
+            params: { ...(command.url === undefined ? {} : { url: command.url }), automationRequest: command.request },
+          })
+          return
+        }
+        const tab = sidebar.tabsIn(sessionId).find((candidate) => {
+          if (candidate.kind !== 'browser') return false
+          const { params } = sidebar.tabDomain.occurrence(sessionId, candidate).navigation.getSnapshot()
+          return params !== undefined && 'automationRequest' in params && params.automationRequest === command.request
+        })
+        if (tab === undefined) return
+        if (command.kind === 'close') sidebar.closeIn(sessionId, tab.id)
+        else sidebar.focusIn(sessionId, tab.id)
+      }), 'ui-sidebar-browser.automation')
+    }
     installFrames(scope, sessionId => options => createElectronPage(options, desktop,
       signal => browserWorkspace(scope.workspaces.list, sessionId, signal)))
   })

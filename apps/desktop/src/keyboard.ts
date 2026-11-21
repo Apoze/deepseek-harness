@@ -13,7 +13,7 @@ import { DESKTOP_IPC, assertDesktopSender } from './ipc.ts'
  * @param platform - local device platform.
  * @param updateMenu - rebuild the application menu when the close accelerator or availability changes.
  * @param overlayInput - Current shell-owned input blocking state for the product window.
- * @returns menu construction, editor key delivery, window attachment, and teardown operations.
+ * @returns menu construction, native key delivery, window attachment, and teardown operations.
  */
 export function installDesktopShortcuts(
   getWindow: () => BrowserWindow | undefined, userData: string, platform: ShortcutPlatform, updateMenu: () => void,
@@ -26,6 +26,14 @@ export function installDesktopShortcuts(
    * @param modifiers - edit modifiers.
    */
   sendEditingKey(keyCode: string, modifiers: Array<'control'>): void
+  /**
+   * Deliver native input to a registered guest without invoking application shortcuts.
+   * @param guest - approved browser contents.
+   * @param keyCode - Electron key name.
+   * @param character - whether to send the character event between key down and release.
+   * @param modifiers - optional modifier keys for the chord.
+   */
+  sendBrowserKey(guest: WebContents, keyCode: string, character: boolean, modifiers?: NonNullable<Electron.KeyboardInputEvent['modifiers']>): void
   attach(window: BrowserWindow): void
   /**
    * Intercept an approved browser guest's keys until its lease ends.
@@ -41,7 +49,7 @@ export function installDesktopShortcuts(
   let recording = false
   let revision: ShortcutRevision | undefined
   let closeBinding: NormalizedBinding | null = null
-  let editingInput: BrowserWindow['webContents'] | undefined
+  let directInput: WebContents | undefined
   const scopedDesktop = platform === 'windows' || platform === 'macos'
   const disposers = new Set<() => void>()
   const guestInputs = new Map<WebContents, { window: BrowserWindow; reset(): void }>()
@@ -130,7 +138,7 @@ export function installDesktopShortcuts(
       if (overlay.revision !== overlayRevision) { resetInput(); overlayRevision = overlay.revision }
       if (overlay.blocked) { event.preventDefault(); return }
       if (event.defaultPrevented) { resetInput(); return }
-      if (editingInput === contents) {
+      if (directInput === contents) {
         held.clear()
         consumed.clear()
         contents.setIgnoreMenuShortcuts(true)
@@ -221,6 +229,20 @@ export function installDesktopShortcuts(
     return dispose
   }
 
+  function sendNativeKey(contents: WebContents, keyCode: string, modifiers: NonNullable<Electron.KeyboardInputEvent['modifiers']>, character: boolean): void {
+    const previous = directInput
+    directInput = contents
+    try {
+      // Electron emits before-input-event synchronously for keys sent by the shell.
+      contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+      if (character) contents.sendInputEvent({ type: 'char', keyCode, modifiers })
+      contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+    } finally {
+      directInput = previous
+      if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(recording)
+    }
+  }
+
   return {
     sendEditingKey(keyCode, modifiers) {
       const window = getWindow()
@@ -228,16 +250,15 @@ export function installDesktopShortcuts(
       const contents = [...guestInputs].find(([guest, owner]) => owner.window === window && !guest.isDestroyed() && guest.isFocused())?.[0]
         ?? window.webContents
       contents.focus()
-      const previous = editingInput
-      editingInput = contents
-      try {
-        // Electron emits before-input-event synchronously for these editor-owned keys.
-        contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
-        contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
-      } finally {
-        editingInput = previous
-        if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(recording)
+      sendNativeKey(contents, keyCode, modifiers, false)
+    },
+    sendBrowserKey(guest, keyCode, character, modifiers = []) {
+      const owner = guestInputs.get(guest)
+      if (owner === undefined || owner.window !== getWindow() || owner.window.isDestroyed() || guest.isDestroyed()
+        || !owner.window.isEnabled() || overlayInput(owner.window).blocked) {
+        throw new Error('Keyboard input is unavailable for this browser tab.')
       }
+      sendNativeKey(guest, keyCode, modifiers, character)
     },
     fileMenu: (labels) => {
       const accelerator = closeAccelerator()

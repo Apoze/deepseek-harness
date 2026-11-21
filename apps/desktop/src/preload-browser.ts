@@ -17,7 +17,7 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
     }
   })
   return {
-    acquire: workspace => ipcRenderer.invoke(DESKTOP_IPC.browserAcquire, workspace) as ReturnType<DesktopBrowserBridge['acquire']>,
+    acquire: (workspace, request) => ipcRenderer.invoke(DESKTOP_IPC.browserAcquire, workspace, request) as ReturnType<DesktopBrowserBridge['acquire']>,
     release: lease => ipcRenderer.invoke(DESKTOP_IPC.browserRelease, lease) as Promise<void>,
     onOpenRequested(lease, listener) {
       let callbacks = listeners.get(lease)
@@ -27,6 +27,25 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
         callbacks.delete(listener)
         if (callbacks.size === 0 && listeners.get(lease) === callbacks) listeners.delete(lease)
       }
+    },
+    onAutomation(listener) {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        if (typeof value !== 'object' || value === null || !('sessionId' in value)
+          || typeof value.sessionId !== 'string' || !('kind' in value)) return
+        const { sessionId } = value
+        if (value.kind === 'preview' && 'address' in value && typeof value.address === 'string') {
+          listener({ kind: value.kind, sessionId, address: value.address })
+        } else if ('request' in value && typeof value.request === 'string') {
+          const { request } = value
+          if (value.kind === 'focus' || value.kind === 'close') listener({ kind: value.kind, sessionId, request })
+          if (value.kind === 'open' && 'focus' in value && typeof value.focus === 'boolean') {
+            const url = 'url' in value && typeof value.url === 'string' ? value.url : undefined
+            listener({ kind: value.kind, sessionId, request, focus: value.focus, ...(url === undefined ? {} : { url }) })
+          }
+        }
+      }
+      ipcRenderer.on(DESKTOP_IPC.browserAutomationOpen, receive)
+      return () => { ipcRenderer.off(DESKTOP_IPC.browserAutomationOpen, receive) }
     },
   }
 }

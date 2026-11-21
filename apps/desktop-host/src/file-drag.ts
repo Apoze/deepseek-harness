@@ -20,9 +20,11 @@ export interface LocalDragResource {
  * @param ctx - booted Desktop Host.
  * @param address - Session-scoped resource reference.
  * @param cancellation - caller cancellation, combined with the read deadline.
+ * @param maximumBytes - optional transfer size limit, checked before reading.
  * @returns verified Host-local path and content identity, or null for nonlocal resources.
  */
-export async function localDragResource(ctx: Context, address: string, cancellation?: AbortSignal): Promise<LocalDragResource | null> {
+export async function localDragResource(ctx: Context, address: string, cancellation?: AbortSignal,
+  maximumBytes?: number): Promise<LocalDragResource | null> {
   const resource = parseFileAddress(address)
   if (resource?.scope !== 'session') throw new Error('File drag requires a Session resource')
   const sessions = ctx.get('sessions')
@@ -46,6 +48,7 @@ export async function localDragResource(ctx: Context, address: string, cancellat
   if (roundTrip.targetKey !== target.targetKey) return null
   const info = await fs.stat(target, signal)
   if (info?.type !== 'file' || info.size === undefined) return null
+  if (maximumBytes !== undefined && info.size > maximumBytes) throw new Error('File exceeds the browser transfer limit.')
   const hash = createHash('sha256')
   let size = 0
   while (size < info.size) {

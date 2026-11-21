@@ -618,9 +618,19 @@ export class SidebarRightController implements ISidebarRight {
    * @param tabId - the tab to focus.
    */
   focus(tabId: TabId): void {
-    const { sessionId, actions } = this.require()
-    if (this.mountedSurface()?.layout.tabs[tabId] === undefined) return
-    actions.focusTab(sessionId, tabId)
+    const { sessionId } = this.require()
+    this.focusIn(sessionId, tabId)
+  }
+
+  /**
+   * Focus a tab in its owning Session without using another Session's layout.
+   * @param sessionId - exact tab owner.
+   * @param tabId - the tab to reveal.
+   */
+  focusIn(sessionId: SessionId, tabId: TabId): void {
+    const store = this.adopted.get(sessionId)?.store
+    if (store === undefined || store.getSnapshot().bySession[sessionId]?.layout.tabs[tabId] === undefined) return
+    store.actions.focusTab(sessionId, tabId)
   }
 
   /**

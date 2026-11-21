@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { desktopNodeEnvironment } from './node-environment.ts'
+import { browserInvocation, type DesktopBrowserResult } from './browser-automation.ts'
+import type { BrowserInputFile } from './browser-artifacts.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 
 interface ReadyEvent {
@@ -186,6 +188,7 @@ export class DesktopHostProcess {
    * @param packageManager - Bundled pnpm entry and Node launcher directory, scoped to package operations.
    * @param onPlatformSession - Private credential updates for embedded Platform views.
    * @param onPluginOperation - Optional diagnostic sink; malformed records are ignored without failing the Host.
+   * @param controlBrowser - Runs a validated Host request in the primary window's browser.
    */
   constructor(
     private readonly node: string,
@@ -199,6 +202,9 @@ export class DesktopHostProcess {
 
     private readonly onPlatformSession?: (session: PlatformSession | null) => void,
     private readonly onPluginOperation?: (record: PluginOperationRecord) => void,
+    private readonly controlBrowser?: (sessionId: string, args: unknown, signal: AbortSignal,
+      resources: { readonly files?: readonly BrowserInputFile[] | undefined; readonly previewAddress?: string | undefined })
+    => Promise<DesktopBrowserResult>,
   ) {}
 
   /**
@@ -226,7 +232,37 @@ export class DesktopHostProcess {
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS) })
     child.stdout?.pipe(process.stdout)
+    const browserCalls = new Map<string, AbortController>()
     child.on('message', (message: unknown) => {
+      if (typeof message === 'object' && message !== null && 'type' in message
+        && (message.type === 'browser-control' || message.type === 'browser-control-cancel')) {
+        if (message.type === 'browser-control-cancel') {
+          if ('requestId' in message && typeof message.requestId === 'string') browserCalls.get(message.requestId)?.abort()
+          return
+        }
+        const request = browserInvocation.safeParse(message)
+        if (!request.success) return
+        const { sessionId, requestId, args, files, previewAddress } = request.data
+        if (browserCalls.has(requestId)) return
+        const cancel = new AbortController()
+        browserCalls.set(requestId, cancel)
+        void (async () => {
+          let response: { result: DesktopBrowserResult } | { error: string }
+          try {
+            if (this.controlBrowser === undefined || this.stopping) throw new Error('Desktop browser is unavailable.')
+            const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(20_000)])
+            response = { result: await this.controlBrowser(sessionId, args, signal, { files, previewAddress }) }
+          } catch (error) {
+            response = { error: error instanceof Error ? error.message : String(error) }
+          } finally { browserCalls.delete(requestId) }
+          if (child.connected && !cancel.signal.aborted) {
+            child.send({ type: 'browser-control-result', requestId, ...response }, () => {
+              // The Host may disconnect before the result is delivered.
+            })
+          }
+        })()
+        return
+      }
       if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'plugin-operation') {
         const record = 'record' in message ? parsePluginOperationRecord(message.record) : undefined
         if (record !== undefined && record.runId === this.runId) {
@@ -260,6 +296,7 @@ export class DesktopHostProcess {
     child.once('error', (error) => { this.fail(error) })
     this.exitPromise = new Promise<void>((resolve) => {
       child.once('close', (code) => {
+        for (const call of browserCalls.values()) call.abort()
         const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
         if (code !== 0 && code !== null) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
         else this.fail(new Error(`dsh desktop host stopped${suffix}`))

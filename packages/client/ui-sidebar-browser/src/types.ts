@@ -16,12 +16,24 @@ export interface DesktopBrowserOpenRequest {
   readonly url: string
 }
 
+/** Actions the main process can route into the owning conversation's Sidebar. */
+export type DesktopBrowserAutomationCommand =
+  | { readonly kind: 'open'; readonly sessionId: string; readonly url?: string; readonly request: string; readonly focus: boolean }
+  | { readonly kind: 'focus' | 'close'; readonly sessionId: string; readonly request: string }
+  | { readonly kind: 'preview'; readonly sessionId: string; readonly address: string }
+
 /** Origin-scoped operations; no Electron objects or arbitrary IPC cross this interface. */
 export interface DesktopBrowserBridge {
-  /** @param workspace - resolved storage account. @returns one approved guest reservation. */
-  acquire(workspace: string): Promise<DesktopBrowserReservation>
+  /**
+   * @param workspace - resolved storage account.
+   * @param request - optional automation launch identity.
+   * @returns one approved guest reservation.
+   */
+  acquire(workspace: string, request?: string): Promise<DesktopBrowserReservation>
   /** @param lease - the caller's reservation. @returns after its guest has been destroyed. */
   release(lease: DesktopBrowserLeaseId): Promise<void>
   /** @param lease - originating guest. @param listener - approved URL consumer. @returns unsubscribe callback. */
   onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
+  /** @param listener - applies an agent-requested Sidebar action. @returns unsubscribe callback. */
+  readonly onAutomation?: (listener: (command: DesktopBrowserAutomationCommand) => void) => () => void
 }

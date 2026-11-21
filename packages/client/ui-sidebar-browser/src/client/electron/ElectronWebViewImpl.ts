@@ -30,6 +30,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private disposal: Promise<void> | undefined
   private attachment: AbortController | undefined
   private readonly releases = new Set<Promise<void>>()
+  private automationRequest: string | undefined
 
   /**
    * @param options - saved address, persistence and source-tab opening callback.
@@ -41,6 +42,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
     private readonly presentation: ElectronWebviewPresentation) {
     this.checkpoint = currentBrowserTarget(options.initial)
+    this.automationRequest = options.automationRequest
     this.store = createSnapshotStore(emptyBrowserFrame())
   }
 
@@ -54,7 +56,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     if (this.lifetime.signal.aborted) return
     this.attachment = new AbortController()
     this.pending ??= this.store.getSnapshot().target
-    if (this.pending !== undefined) {
+    if (this.pending !== undefined || this.automationRequest !== undefined) {
       this.store.set({ ...this.store.getSnapshot(), address: 'requested', loading: true,
         canGoBack: false, canGoForward: false, error: undefined })
       this.initialize()
@@ -144,7 +146,11 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private async createGuest(attachmentSignal: AbortSignal): Promise<void> {
     this.workspaceKey ??= await this.workspace(attachmentSignal)
     if (attachmentSignal.aborted) return
-    const reservation = await this.bridge.acquire(this.workspaceKey)
+    const request = this.automationRequest
+    this.automationRequest = undefined
+    const reservation = request === undefined
+      ? await this.bridge.acquire(this.workspaceKey)
+      : await this.bridge.acquire(this.workspaceKey, request)
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- The signal can abort while acquire is pending.
     if (attachmentSignal.aborted) { await this.release(reservation.lease); return }
     this.lease = reservation.lease

@@ -6,6 +6,7 @@ import type { BrowserTabState } from './BrowserPersistence.ts'
 /** Provider construction inputs; persistence does not enter the live navigation interface. */
 export interface BrowserPageOptions {
   readonly initial: BrowserTabState | undefined
+  readonly automationRequest?: string | undefined
   readonly persist: (state: BrowserTabState) => void
   readonly openRequested: (url: string) => void
 }

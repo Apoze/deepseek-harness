@@ -91,6 +91,43 @@ afterEach(async () => {
 })
 
 describe('desktop host process', () => {
+  it('correlates a Browser response and cancels work for the requesting conversation', async () => {
+    const finished = Promise.withResolvers<undefined>()
+    const cancelled = Promise.withResolvers<undefined>()
+    const runtime = projectWithHost(`
+const first = '056ea927-f96e-4945-9f48-e92b170fa250'
+const second = 'c5d56495-2074-43c5-9290-18f17d6ac48d'
+process.send({ type: 'browser-control', requestId: first, sessionId: 'conversation-a', args: { action: 'snapshot' } })
+process.on('message', message => {
+  if (message.type !== 'browser-control-result' || message.requestId !== first) return
+  if (message.result?.text !== 'fixture snapshot') throw new Error('Uncorrelated browser response')
+  process.send({ type: 'browser-control', requestId: second, sessionId: 'conversation-b', args: { action: 'open' } })
+  process.send({ type: 'browser-control-cancel', requestId: second })
+})
+${HTTP_HOST}`)
+    const run = vi.fn(async (sessionId: string, args: unknown, signal: AbortSignal) => {
+      if (sessionId === 'conversation-a') {
+        expect(args).toEqual({ action: 'snapshot' })
+        finished.resolve(undefined)
+        return { text: 'fixture snapshot' }
+      }
+      expect(sessionId).toBe('conversation-b')
+      return await new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          cancelled.resolve(undefined)
+          reject(new Error('Browser request cancelled'))
+        }, { once: true })
+      })
+    })
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env,
+      undefined, undefined, undefined, undefined, undefined, run)
+    hosts.push(host)
+    await host.start()
+    await finished.promise
+    await cancelled.promise
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
   it('retains the announced run identity when startup fails before readiness', async () => {
     const runtime = projectWithHost(`
 process.send({ type: 'starting', runId: 'c254ab28-97c9-4382-95e6-2db9c66f98c8' })

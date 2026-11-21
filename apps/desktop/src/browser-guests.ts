@@ -1,7 +1,7 @@
 /** Main-process ownership and fixed isolation policy for Sidebar webview guests. */
 import { randomUUID } from 'node:crypto'
-import { app, session, type BrowserWindow, type Session, type WebContents } from 'electron'
-import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import { app, session, type BrowserWindow, type DownloadItem, type Session, type WebContents } from 'electron'
+import type { DesktopBrowserAutomationCommand, DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
 interface GuestLease {
@@ -10,12 +10,20 @@ interface GuestLease {
   attached: boolean
   guest?: WebContents
   releaseInput?: () => void
+  automation?: PendingBrowser
+}
+
+interface PendingBrowser {
+  readonly owner: WebContents
+  readonly attach: (guest: WebContents) => void
 }
 
 /** Owns workspace storage partitions independently from individual tab guests. */
 export class DesktopBrowserGuests {
   private readonly partitions = new Map<string, string>()
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()
+  private readonly pendingBrowsers = new Map<string, PendingBrowser>()
+  private readonly downloads = new WeakMap<WebContents, (item: DownloadItem) => void>()
 
   /** @param hostUrl - current authenticated DSH Host, which guests cannot request. */
   constructor(private readonly hostUrl: () => string | undefined) {}
@@ -24,12 +32,18 @@ export class DesktopBrowserGuests {
    * Reserve one guest in a workspace's process-lifetime partition.
    * @param owner - authenticated primary application WebContents.
    * @param workspace - workspace identity received over IPC.
+   * @param request - optional automation launch capability issued to this window.
    * @returns opaque lease and the partition approved for it.
    */
-  acquire(owner: WebContents, workspace: unknown): DesktopBrowserReservation {
+  acquire(owner: WebContents, workspace: unknown, request?: unknown): DesktopBrowserReservation {
     if (typeof workspace !== 'string' || workspace.length === 0 || workspace.length > 4096) {
       throw new Error('desktop browser: a workspace storage identity is required')
     }
+    const automation = typeof request === 'string' ? this.pendingBrowsers.get(request) : undefined
+    if (request !== undefined && (automation === undefined || automation.owner !== owner)) {
+      throw new Error('Desktop browser launch expired. Open the page again.')
+    }
+    if (typeof request === 'string') this.pendingBrowsers.delete(request)
     let partition = this.partitions.get(workspace)
     if (partition === undefined) {
       partition = `dsh-sidebar-browser-${randomUUID()}`
@@ -37,8 +51,87 @@ export class DesktopBrowserGuests {
       this.partitions.set(workspace, partition)
     }
     const lease = randomUUID() as DesktopBrowserLeaseId
-    this.leases.set(lease, { owner, partition, attached: false })
+    this.leases.set(lease, { owner, partition, attached: false, ...(automation === undefined ? {} : { automation }) })
     return { lease, partition }
+  }
+
+  /**
+   * Ask the primary renderer to place a Browser tab in the exact conversation.
+   * @param owner - the application window carrying that conversation.
+   * @param sessionId - the Host's current tool invocation conversation.
+   * @param url - initial HTTP(S) page, or undefined for a blank tab.
+   * @param signal - request cancellation or deadline.
+   * @param onAttach - installs observation before the first navigation.
+   * @returns the live guest after its first page has loaded.
+   */
+  async openForAgent(owner: WebContents, sessionId: string, url: string | undefined, signal: AbortSignal,
+    onAttach: (guest: WebContents, request: string) => Promise<void>): Promise<WebContents> {
+    if (url !== undefined && !this.allowedNavigation(url)) throw new Error('Use an HTTP(S) address outside the DSH application.')
+    signal.throwIfAborted()
+    const request = randomUUID()
+    let cleanup = (): void => {}
+    try {
+      return await new Promise<WebContents>((resolve, reject) => {
+        const abort = (): void => {
+          const reason: unknown = signal.reason
+          reject(reason instanceof Error ? reason : new Error('Desktop browser launch cancelled.'))
+        }
+        signal.addEventListener('abort', abort, { once: true })
+        cleanup = () => { signal.removeEventListener('abort', abort) }
+        this.pendingBrowsers.set(request, {
+          owner,
+          attach(guest) {
+            if (signal.aborted) return
+            const ready = Promise.withResolvers<void>()
+            const loaded = (): void => { ready.resolve() }
+            const stop = (): void => {
+              if (!guest.isDestroyed()) guest.stop()
+            }
+            const failed = (_event: Electron.Event, code: number, description: string, _url: string, mainFrame: boolean): void => {
+              if (mainFrame && code !== -3) reject(new Error(`Browser page failed to load: ${description}`))
+            }
+            const destroyed = (): void => { reject(new Error('The browser tab was closed.')) }
+            guest.once('did-finish-load', loaded)
+            guest.on('did-fail-load', failed)
+            guest.once('destroyed', destroyed)
+            signal.addEventListener('abort', stop, { once: true })
+            cleanup = () => {
+              signal.removeEventListener('abort', abort)
+              signal.removeEventListener('abort', stop)
+              guest.off('did-finish-load', loaded)
+              guest.off('did-fail-load', failed)
+              guest.off('destroyed', destroyed)
+            }
+            // Mount a blank guest before the first navigation so CDP can register
+            // document-start hooks before the page runs any scripts.
+            void Promise.all([onAttach(guest, request), ready.promise]).then(async () => {
+              signal.throwIfAborted()
+              if (url !== undefined) await guest.loadURL(url)
+              resolve(guest)
+            }).catch(reject)
+          },
+        })
+        this.command(owner, { kind: 'open', request, sessionId, focus: true })
+      })
+    } finally {
+      this.pendingBrowsers.delete(request)
+      cleanup()
+    }
+  }
+
+  /** @param owner - product renderer. @param command - scoped Sidebar operation. */
+  command(owner: WebContents, command: DesktopBrowserAutomationCommand): void {
+    owner.send(DESKTOP_IPC.browserAutomationOpen, command)
+  }
+
+  /** @param guest - agent-owned browser tab. @param save - handler for this tab's isolated downloads. */
+  registerDownloads(guest: WebContents, save: (item: DownloadItem) => void): void {
+    this.downloads.set(guest, save)
+  }
+
+  /** @param url - requested top-level address. @returns whether the Browser guest may navigate there. */
+  canNavigate(url: string): boolean {
+    return this.allowedNavigation(url)
   }
 
   /**
@@ -86,7 +179,7 @@ export class DesktopBrowserGuests {
         partition: lease.partition,
         nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
         contextIsolation: true, sandbox: true, webSecurity: true, allowRunningInsecureContent: false,
-        webviewTag: false, plugins: false, navigateOnDragDrop: false, disableDialogs: true,
+        webviewTag: false, plugins: false, navigateOnDragDrop: false, disableDialogs: lease.automation === undefined,
         devTools: !app.isPackaged,
       })
       params.httpreferrer = ''
@@ -106,6 +199,9 @@ export class DesktopBrowserGuests {
         lease.guest = guest
         attachedLease = id
         lease.releaseInput = attachInput(guest, id)
+        const automation = lease.automation
+        delete lease.automation
+        automation?.attach(guest)
         guest.once('destroyed', () => { lease.releaseInput?.(); this.leases.delete(id) })
       })
       guest.setWindowOpenHandler(({ url, postBody }) => {
@@ -143,7 +239,11 @@ export class DesktopBrowserGuests {
     browserSession.setPermissionCheckHandler(() => false)
     browserSession.setDevicePermissionHandler(() => false)
     browserSession.setDisplayMediaRequestHandler((_request, callback) => { callback({}) })
-    browserSession.on('will-download', (event) => { event.preventDefault() })
+    browserSession.on('will-download', (event, item, contents) => {
+      const save = this.downloads.get(contents)
+      if (save === undefined) { event.preventDefault(); return }
+      try { save(item) } catch (_error) { event.preventDefault() }
+    })
     browserSession.webRequest.onBeforeRequest((details, callback) => {
       const url = new URL(details.url)
       const network = ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)
