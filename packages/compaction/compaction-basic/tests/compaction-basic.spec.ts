@@ -13,7 +13,7 @@ import {
   resolveTargetPolicy,
 } from '@deepseek-ai/dsh-compaction-basic/src/config.ts'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
-import LlmRuntime, { createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter, HarnessError, createMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock,
@@ -2125,6 +2125,17 @@ describe('automatic listener and loader composition', () => {
     expect(session.surface.nodes).toContain(retainedSeq)
   })
 
+  it('uses the preset tool-result pruner when the host requests compaction', async () => {
+    const host = createContext(10_000)
+    const preset = host.isolate('toolResultPruner')
+    void new TestCompactionEngine(preset, { auto: false })
+    void new ToolResultPruner(preset, { thresholdChars: 100, headChars: 20, tailChars: 10 })
+    const session = oversizedToolResult()
+    expect(host.get('toolResultPruner')).toBeUndefined()
+    await host.compaction.compactIfNeeded(agent(session, MODEL), 'context-overflow', SIGNAL)
+    expect(session.snapshotEvents().filter(event => event.type === 'compaction/prune')).toHaveLength(1)
+  })
+
   it('authorizes overflow retry when pruning alone advances an indivisible surface', async () => {
     const ctx = createContext(10_000)
     void new ToolResultPruner(ctx, {
@@ -2213,6 +2224,30 @@ describe('automatic listener and loader composition', () => {
 
     expect(await recover(ctx, agent(session, MODEL), overflow(), controller.signal)).toBe(false)
     expect(session.surface.replaceGeneration).toBe(1)
+  })
+
+  it.each([true, false])('retries a truncated summary on a shorter prefix (second summary completes: %s)', async (completes) => {
+    const compact = service({ auto: false, compactionRetries: 1 })
+    const session = conversation(6)
+    const original = [...session.surface.nodes]
+    const truncated = new HarnessError('summary truncated', 'MAX_TOKENS')
+    compact.mutateDuringSummary = () => {
+      compact.error = completes && compact.calls.length === 2 ? undefined : truncated
+    }
+    const result = compactIfNeeded(compact, session, 'context-overflow')
+    if (completes) {
+      await expect(result).resolves.toBeTruthy()
+      expect(session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(1)
+      expect(session.surface.nodes.at(-1)).toBe(original.at(-1))
+    } else {
+      await expect(result).rejects.toBe(truncated)
+      expect(session.surface.nodes).toEqual(original)
+    }
+    expect(compact.calls).toHaveLength(2)
+    const first = compact.calls[0]!.input.messages
+    const second = compact.calls[1]!.input.messages
+    expect(second.length).toBeLessThan(first.length)
+    expect(second).toEqual(first.slice(0, second.length))
   })
 
   it('preserves the newest whole tool-call/result pair during forced overflow compaction', async () => {

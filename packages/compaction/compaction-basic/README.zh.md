@@ -172,7 +172,7 @@ kind: "package-reference"
 
 ### 预备准入与摘要容量
 
-`admission: prepared` 将压力准入交给最终请求钩子。`targetRatio` 根据目标总占用量保留最近的平衡尾部，同时计入固定输入和摘要容量。`summarizationReasoningEffort` 与 `summarizationTools` 独立配置辅助调用，其解析后的输入记录在 `compaction/request` 中。空摘要、截断摘要或包含工具调用的摘要在替换前被拒绝。辅助输入过大时，按 `compactionRetries` 限定次数重试更小的平衡前缀；无法拆分的输入明确失败。
+`admission: prepared` 将压力准入交给最终请求钩子。`targetRatio` 根据目标总占用量保留最近的平衡尾部，同时计入固定输入和摘要容量。`summarizationReasoningEffort` 与 `summarizationTools` 独立配置辅助调用，其解析后的输入记录在 `compaction/request` 中。空摘要、截断摘要或包含工具调用的摘要在替换前被拒绝。辅助输入过大或摘要耗尽输出预算时，按 `compactionRetries` 限定次数重试更小的平衡前缀；无法拆分的输入明确失败。
 
 ## 模型体验
 
@@ -180,7 +180,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-成功步骤越过阈值后，如果已加载可选修剪器，超大工具结果会先被改写。如果仍需摘要，下一个请求会收到下方检查点前导、一个空行、`<compacted-summary>`、根据数据生成的摘要以及 `</compacted-summary>`。溢出恢复会根据使表层前进的任何替换重建立即重试。检查点会替换已选较早范围，后面跟随已保留的近期单元。
+执行压缩的预设会先用其可选修剪器改写过大的工具结果，宿主请求压缩时也如此。如果仍需摘要，下一个请求会收到下方检查点前导、一个空行、`<compacted-summary>`、根据数据生成的摘要以及 `</compacted-summary>`。溢出恢复会根据使表层前进的任何替换重建立即重试。检查点会替换已选较早范围，后面跟随已保留的近期单元。
 
 ##### 会话检查点前导
 

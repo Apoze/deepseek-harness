@@ -28,7 +28,7 @@ import {
   selectCompactableRange,
   smallerCompactableRange,
 } from './region.ts'
-import { summarizeWithLlm } from './summarizer.ts'
+import { SUMMARY_TRUNCATED_CODE, summarizeWithLlm } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 import type {
   BasicCompactionConfig,
@@ -138,12 +138,15 @@ export class BasicCompactionEngine extends CompactionEngine {
   /** Resolved and validated compaction configuration. */
   readonly config: ResolvedConfig
 
+  /** Resolve the optional sibling in the compacting preset, including after plugin reload. */
+  private readonly getToolResultPruner: () => Context['toolResultPruner'] | undefined
   private readonly warnedPressureConfigTargets = new Set<string>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
+    this.getToolResultPruner = () => ctx.get('toolResultPruner')
     this.config = resolveConfig(config)
     if (this.config.auto) this._registerAutomaticCompaction()
   }
@@ -313,7 +316,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       case 'context-overflow': {
         const meter = this.ctx.tokenMeter
         let measurement = meter.measure(agent.session)
-        const prune = this.ctx.get('toolResultPruner')
+        const prune = this.getToolResultPruner()
         const budget = policy.admission === 'prepared'
           ? this.ctx.tokenMeter.contextPressure(agent.session).preparedBudget
           : undefined
@@ -337,7 +340,7 @@ export class BasicCompactionEngine extends CompactionEngine {
           } catch (error: unknown) {
             signal.throwIfAborted()
             if (!(error instanceof Error) || !('code' in error)
-              || error.code !== CONTEXT_WINDOW_EXCEEDED_CODE
+              || (error.code !== CONTEXT_WINDOW_EXCEEDED_CODE && error.code !== SUMMARY_TRUNCATED_CODE)
               || attempt >= policy.compactionRetries) throw error
             const smaller = smallerCompactableRange(agent.session, range)
             if (smaller === null) throw error
@@ -362,7 +365,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     const policy = resolveTargetPolicy(this.config, target)
     const meter = this.ctx.tokenMeter
     let measurement = meter.measure(agent.session, header)
-    const prune = this.ctx.get('toolResultPruner')
+    const prune = this.getToolResultPruner()
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
     const targetKey = `${target.provider}/${target.model}`

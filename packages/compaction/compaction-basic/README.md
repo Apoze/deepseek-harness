@@ -172,7 +172,7 @@ Read these pages when the package-level contract is not enough; they move from t
 
 ### Prepared admission and summary capacity
 
-`admission: prepared` delegates pressure admission to the final request hook. `targetRatio` chooses a recent balanced tail from desired total occupancy, accounting for fixed input and summary capacity. `summarizationReasoningEffort` and `summarizationTools` configure the auxiliary call independently. Its resolved input is recorded in `compaction/request`. Empty, truncated or tool-bearing summaries are rejected before replacement. Oversized auxiliary input retries a strictly smaller balanced prefix, bounded by `compactionRetries`; indivisible input fails explicitly.
+`admission: prepared` delegates pressure admission to the final request hook. `targetRatio` chooses a recent balanced tail from desired total occupancy, accounting for fixed input and summary capacity. `summarizationReasoningEffort` and `summarizationTools` configure the auxiliary call independently. Its resolved input is recorded in `compaction/request`. Empty, truncated or tool-bearing summaries are rejected before replacement. An oversized auxiliary input or a summary that exhausts its output budget retries a strictly smaller balanced prefix, bounded by `compactionRetries`; indivisible input fails explicitly.
 
 ## Model Experience
 
@@ -180,7 +180,7 @@ Read these pages when the package-level contract is not enough; they move from t
 
 #### What the model sees
 
-After a successful step crosses the threshold, oversized tool results are first rewritten when the optional pruner is loaded. If summarization remains necessary, the next request receives the checkpoint preamble below, a blank line, `<compacted-summary>`, the data-dependent summary, and `</compacted-summary>`. Overflow recovery rebuilds the immediate retry from whatever replacement advanced the surface. A checkpoint replaces the selected older range and is followed by the retained recent units.
+The compacting preset’s optional pruner rewrites oversized tool results first, including when the host requests compaction. If summarization remains necessary, the next request receives the checkpoint preamble below, a blank line, `<compacted-summary>`, the data-dependent summary, and `</compacted-summary>`. Overflow recovery rebuilds the immediate retry from whatever replacement advanced the surface. A checkpoint replaces the selected older range and is followed by the retained recent units.
 
 ##### Conversation checkpoint preamble
 

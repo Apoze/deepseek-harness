@@ -5,7 +5,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { contentHasImage, BlockAssembler, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { contentHasImage, BlockAssembler, HarnessError, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
   ContentBlock, FinishReason, GenerateOptions, Message, RequestMessage, TokenUsage, ToolSchema,
@@ -19,6 +19,9 @@ interface SummaryConfig {
   readonly summarizationTools?: boolean
   readonly summarizationReasoningEffort?: string
 }
+
+/** Terminal code for an incomplete summary at the model output limit. */
+export const SUMMARY_TRUNCATED_CODE = 'MAX_TOKENS'
 
 /** Tags wrapping the structured summary inside the landed checkpoint node. */
 const SUMMARY_OPEN_TAG = '<compacted-summary>'
@@ -216,11 +219,8 @@ function finishError(finish: FinishReason): Error | undefined {
     case 'aborted': {
       return LlmError.fromFailure(finish.failure)
     }
-    case 'max-tokens': {
-      const error = new Error('summarization truncated at the token cap (incomplete checkpoint)') as Error & { code?: string }
-      error.code = 'MAX_TOKENS'
-      return error
-    }
+    case 'max-tokens':
+      return new HarnessError('summarization truncated at the token cap (incomplete checkpoint)', SUMMARY_TRUNCATED_CODE)
     default:
       return undefined
   }
