@@ -174,6 +174,12 @@ pnpm run package:desktop:mac:arm64:unsigned
 pnpm run package:desktop:mac:x64:unsigned
 ```
 
+对于在本机运行的 Desktop Apoze 分支，请在单架构构建完成后，从 `apps/desktop` 目录运行以下命令。参数依次指定已打包的 Desktop 应用、新的输出路径、现有的 Desktop 主目录和本地签名身份。命令会为启动程序分配独立的构建 UUID 并为应用签名，使 macOS 能以 Apoze 的名称请求本地网络访问权限。
+
+```sh
+pnpm run package:mac:apoze "$SOURCE_APP" "$OUTPUT_APP" --home "$DSH_HOME" --sign "$SIGNING_IDENTITY"
+```
+
 添加 `--check` 仅验证本地配置和工具而不构建，或添加 `--dir` 只生成解包应用。DMG 路径为 `apps/desktop/.desktop-build/targets/<target>/unsigned-artifacts/deepseek-harness-<version>-mac-<arch>-unsigned.dmg`。所有检查通过后，命令打印 `DMG:` 及其绝对路径。打开后将应用复制到本地测试目录。
 
 这些命令忽略 `.env.macos` 和继承的发布配置，使用 `com.deepseek.harness` 作为应用 ID，并省略自动更新和强制更新配置。构建工具、标准网络代理与 `DSH_DESKTOP_NPM_REGISTRY` 仍可从 shell 提供。它们跳过 Developer ID 签名、Apple 公证、临时签名钥匙串和公证代理修改。Electron 使用无需证书的本地 ad-hoc 签名，以便修改后的可执行文件能够运行；DMG 不签名。准备阶段和组装后的应用仍执行运行时完整性与冒烟检查。本地构建不生成更新源、ZIP 或发布完成记录，上传命令无法发布这些产物。macOS 可能要求在“系统设置 → 隐私与安全性”中批准打开未经公证的应用。这类构建不放入 Computer Use helper，Computer Use 准备时会报告 helper 缺失。

@@ -1,15 +1,15 @@
 ---
 name: office-docx
-description: Create, read, edit, and validate Word documents (.docx).
+description: Create, edit, and annotate Word contracts (.docx) with anchored comments while preserving tracked revisions.
 ---
 
 # Word documents
 
-Use `python-docx` for DOCX creation and ordinary edits unless an explicit user or applicable AGENTS.md requirement names another library. Run Python as described in the Python environment section below.
+Use `python-docx` unless the user or AGENTS.md specifies another library. For bundled Python, call the DSH tool `load_workspace_dependencies` with `{}` before using the shell. Run its returned Python executable.
 
-Keep scripts, intermediate files, and final documents in the workspace; runtime and skill resources are read-only. Use the requested language and preserve the document's design unless a redesign is requested.
+Work in the workspace. Preserve the document’s language and design unless asked to change them.
 
-Name Python scripts for their task, such as `edit_docx.py`; avoid module names such as `inspect.py`, `docx.py`, or `zipfile.py` that shadow imported libraries.
+For a review comment, run `-m dsh_office.word_comment input.docx reviewed.docx --clause "unique visible phrase" --text "comment"` with the selected Python. It anchors the note to its paragraph and preserves tracked revisions. Use `--author` for a named reviewer and `--parent ID` for replies. Verify the comment and anchor on the output copy.
 
 ## Create and edit
 

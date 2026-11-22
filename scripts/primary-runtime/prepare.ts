@@ -112,6 +112,13 @@ async function pythonArchive(target: keyof typeof lock.targets, cache: string): 
   return downloadPrimaryRuntimeAsset(`https://github.com/astral-sh/python-build-standalone/releases/download/${lock.pythonRelease}/${encodeURIComponent(filename)}`, artifact.pythonSha256, cache)
 }
 
+const officeHelperRoot = join(import.meta.dirname, 'dsh_office')
+
+function officeHelperFiles(): string[] {
+  return readdirSync(officeHelperRoot, { recursive: true, encoding: 'utf8' })
+    .filter(path => /(?:\.py|\.xml|LICENSE\.txt|NOTICE)$/u.test(path)).sort()
+}
+
 /**
  * Identify the inputs that assemble one target's payload, excluding unrelated target locks.
  * @param target - Runtime target whose archives are installed.
@@ -126,7 +133,8 @@ export function primaryRuntimePayloadDigest(
   // Identity preserves key order within the selected target, wheel records and distribution map, plus wheel-entry order.
   // Bump format when extraction or assembly changes payload bytes without changing locked inputs.
   return createHash('sha256').update(JSON.stringify({
-    format: 8, target, pythonVersion, pythonRelease, nodeVersion: pnpmVersion === undefined ? undefined : nodeVersion,
+    officeHelpers: officeHelperFiles().map(path => [path.replaceAll('\\', '/'), createHash('sha256').update(readFileSync(join(officeHelperRoot, path))).digest('hex')]),
+    format: 9, target, pythonVersion, pythonRelease, nodeVersion: pnpmVersion === undefined ? undefined : nodeVersion,
     artifact: runtimeLock.targets[target], wheels, pythonPackages, pnpm: pnpmVersion,
   })).digest('hex')
 }
@@ -237,6 +245,11 @@ export async function preparePrimaryRuntime(options: PreparePrimaryRuntimeOption
     const entries = workspaceDependencyPaths(output, manifest)
     for (const wheel of [...lock.targets[target].wheels, ...lock.wheels]) {
       await unpackPrimaryRuntimeWheel(await downloadPrimaryRuntimeAsset(wheel.url, wheel.sha256, paths.downloads), entries.pythonPackages)
+    }
+    for (const file of officeHelperFiles()) {
+      const destination = join(entries.pythonPackages, 'dsh_office', file)
+      mkdirSync(dirname(destination), { recursive: true })
+      cpSync(join(officeHelperRoot, file), destination)
     }
     prunePrimaryRuntimePythonTests(entries.pythonPackages)
     writeFileSync(join(output, 'runtime.json'), `${JSON.stringify(manifest, undefined, 2)}\n`)

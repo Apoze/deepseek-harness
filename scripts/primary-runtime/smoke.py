@@ -14,6 +14,8 @@ import numpy
 # NumPy testing helpers require this native extension even without upstream test directories.
 import numpy._core._multiarray_tests
 import pandas
+from dsh_office.formula_audit import audit
+from dsh_office.slide_text import edit as edit_slide_text
 from docx import Document
 from docx.shared import Inches as DocxInches
 from openpyxl import Workbook, load_workbook
@@ -100,7 +102,16 @@ def main():
         chart_data.categories = ["A", "B"]
         chart_data.add_series("Values", [2, 4])
         slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(3), Inches(2), Inches(4), Inches(3), chart_data)
+        label = slide.shapes.add_textbox(Inches(1), Inches(4), Inches(3), Inches(1))
+        runs = label.text_frame.paragraphs[0]
+        runs.add_run().text = "12"
+        month = runs.add_run()
+        month.text = " May"
+        month.font.bold = True
         presentation.save(root / "presentation.pptx")
+        edit_slide_text(root / "presentation.pptx", root / "edited.pptx", 1, "12 May", "19 June")
+        edited = Presentation(root / "edited.pptx").slides[0].shapes[-1].text_frame.paragraphs[0].runs
+        assert [(r.text, r.font.bold) for r in edited] == [("19", None), (" June", True)]
         reopened_presentation = Presentation(root / "presentation.pptx")
         assert len(reopened_presentation.slides) == 1
         chart = next(shape.chart for shape in reopened_presentation.slides[0].shapes if shape.has_chart)
@@ -112,6 +123,9 @@ def main():
         sheet.append([42, "=A2*2"])
         sheet["A1"].font = Font(bold=True)
         workbook.save(root / "workbook.xlsx")
+        audit_result = audit(root / "workbook.xlsx")
+        assert audit_result["formula_count"] == 1 and not audit_result["checks_passed"]
+        assert audit_result["findings"]["missing_cached_values"]["examples"] == [(sheet.title, "B2")]
         reopened_workbook = load_workbook(root / "workbook.xlsx")
         try:
             assert reopened_workbook.active["A2"].value == 42

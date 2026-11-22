@@ -1,0 +1,4 @@
+Adapted from anthropics/skills, revision e4bb5d960d87126ff3b3a8af1a104b7db67560ba, Apache License 2.0.
+https://github.com/anthropics/skills
+Word comment metadata, templates and package helpers originate in skills/docx. PDF field discovery and filling adapt the workflow in skills/pdf for the DSH bundled Python. DSH adds anchored annotations, namespace-aware insertion, field verification and local file delivery.
+The Excel and PowerPoint workflows follow the formula checks and template editing guidance in skills/xlsx and skills/pptx. Their DSH helpers use the native recalculation and rendering tools.

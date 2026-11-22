@@ -5,7 +5,7 @@ description: Create or edit Office files; inspect Office files and PDFs. Load be
 
 # Office task routing
 
-Load `office-docx`, `office-pptx`, or `office-xlsx` to create, read, or edit; operations alone need no format skill.
+Author with `office-docx`, `office-pptx`, or `office-xlsx`. Use `office-pdf` for forms and page edits.
 
 If `office_render`, `office_convert`, or `office_recalculate` is not in your tools, load `office` with `skill`; they appear next step.
 

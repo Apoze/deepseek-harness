@@ -12,7 +12,7 @@ import { DesktopHostProcess } from '../src/host-process.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
-const OFFICE_SKILLS = ['office', 'office-docx', 'office-pptx', 'office-xlsx']
+const OFFICE_SKILLS = ['office', 'office-docx', 'office-pdf', 'office-pptx', 'office-xlsx']
 
 /**
  * Require each bundled Office skill to be listed and loaded with a nonempty body.

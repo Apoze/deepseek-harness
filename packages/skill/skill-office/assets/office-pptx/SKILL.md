@@ -1,15 +1,26 @@
 ---
 name: office-pptx
-description: Create, read, edit, and validate PowerPoint presentations (.pptx).
+description: Create or edit PowerPoint presentations (.pptx), preserve template layout and text styling, and inspect rendered slides.
 ---
 
 # PowerPoint presentations
 
-Use `python-pptx` unless an explicit user or applicable AGENTS.md requirement names another library. Run Python as described in the Python environment section below. Do not install npm packages for the default workflow.
+For a wording or date change in an existing template, use this bundled Desktop workflow:
 
-Keep scripts and output files in the task workspace. The runtime and skill directory contain shared read-only resources. Match the requested slide language and the supplied presentation's design when editing it.
+1. Call the native DSH tool `load_workspace_dependencies({})` to get the Python executable. Call `office_render` for the affected slide.
+2. Run the packaged text editor with that executable. Slide numbers start at 1.
 
-Name Python scripts for their task, such as `edit_pptx.py`; avoid module names such as `inspect.py`, `pptx.py`, or `zipfile.py` that shadow imported libraries.
+```sh
+"$PYTHON" -m dsh_office.slide_text original.pptx edited.pptx --slide 2 --old "old phrase" --new "new phrase"
+```
+
+3. Call `office_render` on the same page of the output and compare its layout. The editor changes one unique phrase, retaining the text runs and other package parts. If ambiguous, supply more context. For edits requiring new style boundaries, edit the specific runs with python-pptx.
+
+Use `python-pptx` for general authoring unless the user or AGENTS.md specifies another library.
+
+Keep scripts and outputs in the workspace. Preserve the supplied design and language.
+
+Name scripts for the task (e.g. `edit_slides.py`) to avoid shadowing imports.
 
 ## Create and edit
 
@@ -21,7 +32,7 @@ Use `python-pptx` to inspect or modify an existing presentation. Inspect slide l
 
 For a new deck, use `python-pptx` with editable text, tables, and charts. Use local image assets rather than network-dependent image URLs. Set slide dimensions, text sizes, and chart data explicitly.
 
-A minimal editable deck, run with the selected Python executable:
+For example:
 
 ```python
 from pptx import Presentation
@@ -43,18 +54,6 @@ data.add_series("Revenue", [12, 18])
 slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,
                        Inches(0.8), Inches(1.6), Inches(11.5), Inches(4.8), data)
 presentation.save("report.pptx")
-```
-
-Use `Inches` or `Cm` for positions and sizes and `Pt` for font sizes. To edit a generated title while retaining its other slides and charts:
-
-```python
-from pptx import Presentation
-
-presentation = Presentation("report.pptx")
-for shape in presentation.slides[0].shapes:
-    if shape.has_text_frame and shape.text == "Quarterly report":
-        shape.text_frame.paragraphs[0].runs[0].text = "Quarterly results"
-presentation.save("report-edited.pptx")
 ```
 
 Check that text and images fit the slide dimensions, titles form a useful sequence, and chart labels agree with source values. Paragraph alignment does not move a text box: when a title must be centered on the slide, center both its paragraph and the text box against `presentation.slide_width`, then reopen to verify both. A native chart's embedded workbook is part of the deliverable and must contain the intended data.

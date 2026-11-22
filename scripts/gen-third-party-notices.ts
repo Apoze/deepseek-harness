@@ -108,6 +108,8 @@ const PYTHON_METADATA: Record<string, { license: string; repo: string; role?: st
   'et-xmlfile': { license: 'MIT', repo: 'https://foss.heptapod.net/openpyxl/et_xmlfile' },
   lxml: { license: 'BSD-3-Clause', repo: 'https://github.com/lxml/lxml' },
   numpy: { license: 'BSD-3-Clause', repo: 'https://github.com/numpy/numpy' },
+  pypdf: { license: 'BSD-3-Clause', repo: 'https://github.com/py-pdf/pypdf' },
+  defusedxml: { license: 'PSF-2.0', repo: 'https://github.com/tiran/defusedxml' },
   openpyxl: { license: 'MIT', repo: 'https://foss.heptapod.net/openpyxl/openpyxl' },
   pandas: { license: 'BSD-3-Clause', repo: 'https://github.com/pandas-dev/pandas' },
   pillow: { license: 'MIT-CMU', repo: 'https://github.com/python-pillow/Pillow' },

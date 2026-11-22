@@ -17,7 +17,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const assets = fileURLToPath(new URL('../assets/', import.meta.url))
 const userPython = 'Follow an explicit user or applicable AGENTS.md requirement for a Python environment. Otherwise use the project\'s or user\'s existing Python, such as `python3` or `python` on PATH. Before the first script, check that this Python can import the libraries the workflow needs. If Python or a library is missing, tell the user which packages to install; do not install packages into a global environment without the user\'s agreement.'
 const workspacePython = 'Follow an explicit user or applicable AGENTS.md requirement for a Python environment. Otherwise call `load_workspace_dependencies` and run scripts with its Python executable and bundled libraries. Do not install packages or search for a system Python for the default workflow. If the tool is unavailable, use an already configured environment and report a missing dependency only when it prevents the requested operation.'
-const names = ['office', 'office-docx', 'office-pptx', 'office-xlsx']
+const names = ['office', 'office-docx', 'office-pdf', 'office-pptx', 'office-xlsx']
 
 describe('bundled Office skills', () => {
   it('keeps routing and authoring within the progressive context budgets', async () => {
@@ -122,7 +122,7 @@ describe('bundled Office skills', () => {
     try {
       await ctx.plugin(SkillRegistry)
       await ctx.plugin(SkillOffice, pythonEnvironment === undefined ? {} : { pythonEnvironment })
-      for (const name of ['office-docx', 'office-pptx', 'office-xlsx']) {
+      for (const name of ['office-docx', 'office-pdf', 'office-pptx', 'office-xlsx']) {
         const content = (await ctx.skills.get(name))!.content
         expect(content).toContain(`\n\n## Python environment\n\n${section}`)
         expect(content).not.toContain(section === userPython ? workspacePython : userPython)

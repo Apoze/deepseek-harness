@@ -1,11 +1,13 @@
 ---
 name: office-xlsx
-description: Read, create, edit, and validate Excel workbooks, data, and formulas (.xlsx).
+description: Read and edit Excel workbooks, recalculate formulas, and check saved totals and formula errors (.xlsx).
 ---
 
 # Excel workbooks
 
-Use `openpyxl` and `pandas` unless an explicit user or applicable AGENTS.md requirement names another library. Run Python as described in the Python environment section below.
+For a recalculation-only request, call the native tool `office_recalculate` with the original input and `format: "xlsx"` as soon as its schema appears. Copy its output to the requested workspace filename, then verify the copy.
+
+For bundled libraries, invoke the native DSH tool `load_workspace_dependencies({})`. The returned Python path runs `openpyxl`, `pandas`, and the audit below. Follow an explicit library or environment requirement from the user or AGENTS.md.
 
 Keep scripts, working files, and outputs in the task workspace. The runtime and skill directory are shared read-only resources. Save to a new workbook unless the user requests an in-place edit.
 
@@ -41,7 +43,9 @@ workbook.save("report.xlsx")
 
 Preserve numbers, dates, booleans, and identifiers as the intended cell types; formatting is not a type conversion. For modifications, load the existing file with `openpyxl.load_workbook("input.xlsx", data_only=False)`, change the requested ranges, and save a separate result. Avoid a DataFrame round trip when workbook features must survive.
 
-Writing a formula does not calculate its result. openpyxl and XlsxWriter do not evaluate formulas; `data_only=True` returns cached values that may be absent or stale. When calculated results must be refreshed, call `office_recalculate` with `format: "xlsx"`, and copy the returned temporary workbook to a new file in the workspace. Open the copy with openpyxl using both `data_only=False` and `data_only=True` to check that formulas survive and cached values match the expected results. If recalculation fails, preserve the original workbook and report that calculated values were not refreshed. Do not replace requested formulas with constants or report stale or absent cached values as newly calculated results.
+For input edits, change the formula-mode workbook before calling `office_recalculate` with `format: "xlsx"`. Copy the resulting workbook to the destination. A subsequent openpyxl save clears cached results. Never save a data-only view.
+
+In bundled Python run `-m dsh_office.formula_audit result.xlsx --original input.xlsx` when formula locations should stay fixed (omit the comparison for intentional removals). It reports missing formulas, missing cached values and typed Excel errors, distinguishing existing errors. Also check the affected totals independently from the inputs with `data_only=True`, and the formulas with `data_only=False`. A numeric cache can be stale even when the audit is clean. If recalculation fails or a formula is unsupported, identify the affected cells and keep the original.
 
 Do not rename `.xls`, `.xlsb`, encrypted files, or macro-enabled files to `.xlsx`. They need an appropriate supported operation. `keep_vba=True` can preserve VBA package content in an XLSM workflow, but does not execute or edit macros. Preserve the original and verify each workbook feature the task depends on.
 
