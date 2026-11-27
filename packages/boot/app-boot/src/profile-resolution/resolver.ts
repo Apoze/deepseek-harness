@@ -273,7 +273,7 @@ function profileChild(path: string, treePrefix: string): string {
 }
 
 function nativePackageDir(parent: string, name: string): string | undefined {
-  for (const searchPath of createRequire(parent).resolve.paths(name) as string[]) {
+  for (const searchPath of createRequire(parent).resolve.paths(`${name}/`) ?? []) {
     const candidate = join(searchPath, name)
     if (existsSync(join(candidate, 'package.json'))) return candidate
   }
@@ -588,7 +588,7 @@ class ResolutionRouter {
     const target = resolution.entries.get(name)
     const candidates: string[] = []
     const localSearchPaths: string[] = []
-    for (const searchPath of createRequire(parent).resolve.paths(name) as string[]) {
+    for (const searchPath of createRequire(parent).resolve.paths(`${name}/`) ?? []) {
       if (!searchPath.startsWith(layer.localPrefix)) break
       localSearchPaths.push(searchPath)
       const candidate = localPackageCandidate(searchPath, name, flavor)
@@ -641,7 +641,7 @@ class ResolutionRouter {
     if (target === undefined) return { route: { kind: 'native' } }
     const ancestors = this.nodeModulePaths(dirname(parent))
     const ancestorSet = new Set(ancestors)
-    const searchPaths = flavor === 'esm' ? ancestors : createRequire(parent).resolve.paths(name) as string[]
+    const searchPaths = flavor === 'esm' ? ancestors : createRequire(parent).resolve.paths(`${name}/`) ?? []
     for (const searchPath of searchPaths) {
       const directory = dirname(searchPath)
       if (ancestorSet.has(searchPath) && readPeerNames(directory).has(name)) {
@@ -823,6 +823,7 @@ function throwWithoutCjsAnchor(error: unknown, anchor: string): never {
 
 /**
  * Install one runtime resolution as the interception on Node's default ESM and CommonJS resolvers.
+ * CommonJS package lookups with a trailing slash can select installed packages that share a Node builtin name.
  * @param resolution - complete package table and profile scope.
  * @returns an interception that publishes a successor or restores the native methods.
  */

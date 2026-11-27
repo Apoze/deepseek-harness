@@ -2697,6 +2697,20 @@ describe('runtime resolution', { concurrent: false }, () => {
     }
   })
 
+  it('resolves a local package with a builtin name through a trailing slash', async () => {
+    const f = fixture()
+    const local = join(f.profile.dir, 'node_modules', 'punycode')
+    file(join(local, 'package.json'), JSON.stringify({ name: 'punycode', version: '2.3.1', main: 'index.cjs' }))
+    file(join(local, 'index.cjs'), 'module.exports = { marker: 42 }\n')
+    const registration = installRuntimeInterception(await resolutionOf(f))
+    registrations.push(registration)
+    const require = createRequire(join(f.profile.dir, 'entry.cjs'))
+    expect(require.resolve('node:punycode')).toBe('node:punycode')
+    expect(require.resolve('punycode')).toBe('punycode')
+    expect(require('punycode/')).toEqual({ marker: 42 })
+    expect(require.resolve('punycode/')).toBe(join(local, 'index.cjs'))
+  })
+
   it('restores CommonJS resolution when the registration is disposed', async () => {
     const f = fixture()
     const registration = installRuntimeInterception(await resolutionOf(f))
