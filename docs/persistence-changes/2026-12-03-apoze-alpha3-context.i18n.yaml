@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-03-apoze-alpha3-context.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-03-apoze-alpha3-context.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-03-apoze-alpha3-context:
+  en: c9e0d4b107827e3d
+  zh: 1168d38377ca22b2
+/2026-12-03-apoze-alpha3-context/summary:
+  en: 8bc3e8550c073963
+  zh: 95d383dce1a87245
+/2026-12-03-apoze-alpha3-context/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-03-apoze-alpha3-context/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-03-apoze-alpha3-context/compatibility:
+  en: 254ae5cf032a126e
+  zh: 37de37501dd410ce
+/2026-12-03-apoze-alpha3-context/verification:
+  en: f89cb1d693c3e3da
+  zh: 7803658646e98929
+/2026-12-03-apoze-alpha3-context/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269
