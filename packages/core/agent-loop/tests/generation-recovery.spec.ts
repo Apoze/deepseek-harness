@@ -4,7 +4,9 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -13,11 +15,13 @@ import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '
 
 async function harness(adapter: MockAdapter) {
   const ctx = new Context()
-  for (const plugin of [LlmRuntime, SessionStore, SessionProjectionRegistry, SystemPrompt, ToolRuntime, AgentRegistry]) {
+  for (const plugin of [
+    LlmRuntime, SessionStore, PersistedSessionDataService, SessionProjectionRegistry, SystemPrompt, ToolRuntime, AgentRegistry,
+  ]) {
     await ctx.plugin(plugin)
   }
   await ctx.plugin(NativeToolExecutor)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const prepare = adapter.prepareCall.bind(adapter)
   adapter.prepareCall = async (...args) => ({
     ...await prepare(...args),
@@ -58,7 +62,9 @@ describe('generation recovery before tool execution', () => {
         await next()
         return { kind: 'retry' }
       })
-      const agent = await ctx.agentLoop.create(SessionId('compacted-admission'), { provider: 'mock', model: 'mock' })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('compacted-admission'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'build' }], source: { kind: 'user' } }))
       await agent.whenIdle()
       expect(admissions).toBe(2)
@@ -85,7 +91,9 @@ describe('generation recovery before tool execution', () => {
         expect(agent.session.snapshotEvents().find(e=>e.seq===attemptSeq)?.type).toBe('assistant/attempt')
         return { kind:'retry',context:createUserMessage({ content:[{ type:'text',text:'Continue with a smaller operation.' }],source:{ kind:'user' } }) }
       })
-      const agent = await ctx.agentLoop.create(SessionId('recover-batch'),{ provider:'mock',model:'mock' })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('recover-batch'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
       agent.followup(createUserMessage({ content:[{ type:'text',text:'write' }],source:{ kind:'user' } }))
       await agent.whenIdle()
       expect(executed).toEqual(['first','second'])
@@ -99,7 +107,9 @@ describe('generation recovery before tool execution', () => {
   it('leaves an unrecovered limit explicit without retaining broken conversation text', async () => {
     const ctx = await harness(new MockAdapter([maxTokensResponse('<tool_call>broken')]))
     try {
-      const agent = await ctx.agentLoop.create(SessionId('unrecovered'),{ provider:'mock',model:'mock' })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('unrecovered'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
       agent.followup(createUserMessage({ content:[{ type:'text',text:'write' }],source:{ kind:'user' } }))
       await agent.whenIdle()
       const events = agent.session.snapshotEvents()
@@ -113,7 +123,9 @@ describe('generation recovery before tool execution', () => {
     const ctx = await harness(adapter)
     try {
       ctx.on('agent/response-incomplete', async ({ agent }) => { agent.cancel({ kind:'user' }); return { kind:'retry' } })
-      const agent = await ctx.agentLoop.create(SessionId('cancel-recovery'),{ provider:'mock',model:'mock' })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('cancel-recovery'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
       agent.followup(createUserMessage({ content:[{ type:'text',text:'write' }],source:{ kind:'user' } }))
       await agent.whenIdle()
       expect(adapter.requests).toHaveLength(1)
