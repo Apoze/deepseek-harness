@@ -2,6 +2,8 @@
 
 import argparse
 import hashlib
+import json
+import re
 from pathlib import Path
 import plistlib
 import struct
@@ -51,10 +53,37 @@ def personalize_launcher(executable):
     return build
 
 
+def install_cua(app, metadata, package):
+    """Keep the upstream helper signature intact inside the locally signed Desktop app."""
+    binary = app / "Contents/MacOS" / metadata["CFBundleExecutable"]
+    architecture = subprocess.check_output(["/usr/bin/lipo", "-archs", binary], text=True).strip()
+    folder = {"arm64": "darwin-arm64", "x86_64": "darwin-x64"}[architecture]
+    root = app / "Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin" / folder
+    if package is not None:
+        manifest = json.loads((package / "package.json").read_text())
+        if (manifest["name"] != "@deepseek-ai/dsh-cua-macos"
+                or manifest["version"] != metadata["CFBundleShortVersionString"]):
+            raise ValueError("Select the macOS Computer Use package matching Desktop")
+        if root.exists():
+            raise ValueError("Desktop already includes the helper. Omit --cua-package")
+        subprocess.run(["/usr/bin/ditto", package / "native/bin" / folder, root], check=True)
+    receipt = root / "current.json"
+    if not receipt.is_file():
+        raise ValueError("Missing Computer Use helper. Pass --cua-package with the unpacked release")
+    generation = json.loads(receipt.read_text())["bundle"]
+    if not re.fullmatch(r"[a-f0-9]{64}", generation):
+        raise ValueError("Invalid Computer Use receipt")
+    helper = root / generation / "DSH Computer Use.app"
+    requirement = 'anchor apple generic and identifier "com.deepseek.harness.computer-use" and certificate leaf[subject.OU] = "NAN929V4UM"'
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R=" + requirement, helper], check=True)
+    subprocess.run(["/usr/bin/lipo", "-verify_arch", architecture, helper / "Contents/MacOS/dsh-cua-native"], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Packaged Desktop .app")
     parser.add_argument("output", type=Path, help="New, unoccupied path ending in .app")
+    parser.add_argument("--cua-package", type=Path, help="Unpacked official dsh-cua-macos package matching Desktop")
     parser.add_argument("--home", type=Path, required=True, help="Existing Desktop DSH_HOME")
     parser.add_argument("--sign", required=True, help="Local code-signing identity or certificate fingerprint")
     args = parser.parse_args()
@@ -72,6 +101,7 @@ def main():
         metadata["NSLocalNetworkUsageDescription"] = "Desktop Apoze accède à vos services locaux, dont SearXNG pour les recherches web."
         metadata.setdefault("LSEnvironment", {})["DSH_HOME"] = str(args.home.resolve())
         plist.write_bytes(plistlib.dumps(metadata))
+        install_cua(app, metadata, args.cua_package)
         build = personalize_launcher(app / "Contents/MacOS" / metadata["CFBundleExecutable"])
         subprocess.run(["/usr/bin/codesign", "--force", "--sign", args.sign, "--identifier", BUNDLE_ID,
                         "--preserve-metadata=entitlements,flags,runtime", "--timestamp=none", app], check=True)
