@@ -470,4 +470,56 @@ describe('compaction-image-offload', () => {
     expect(replacements(agent.session)).toHaveLength(0)
     expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
   })
+
+  it('offloads oldest images and retries when prepared inspection rejects over budget', async () => {
+    const adapter = new ScriptedAdapter([textResponse('inspected-ok')])
+    const inspected: GenerateOptions[] = []
+    let prepareCalls = 0
+    const basePrepare = adapter.prepareCall.bind(adapter)
+    adapter.prepareCall = async (...args) => {
+      prepareCalls += 1
+      const call = await basePrepare(...args)
+      return {
+        ...call,
+        inspect: async (options: GenerateOptions) => {
+          inspected.push(options)
+          const retained = options.messages
+            .flatMap(message => message.content)
+            .filter(block => block.type === 'image' && block.offloaded !== true)
+          if (retained.length > 1) {
+            throw new LlmError('pi-ai request images exceed the route image budget; 2 more oldest occurrence(s) must be offloaded.', IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages: 2 })
+          }
+          return {
+            instanceId: 'basalt-local/test',
+            inputTokens: 120,
+            contextWindow: 262144,
+            thinkingTokens: 0,
+            thinkingClosureTokens: 0,
+            maxOutputTokens: 8192,
+            contentReserve: 4096,
+            safetyMargin: 4096,
+            compactionThreshold: 0.7,
+          }
+        },
+      }
+    }
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('offload-during-inspect'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({
+      content: [image('first'), image('second'), image('third')],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+
+    expect(prepareCalls).toBe(2)
+    expect(inspected.map(offloadedNames)).toEqual([[], ['first', 'second']])
+    expect(adapter.requests).toHaveLength(1)
+    expect(offloadedNames(adapter.requests[0]!)).toEqual(['first', 'second'])
+    expect(decisions(agent.session)).toHaveLength(1)
+    expect(decisions(agent.session)[0]?.data.targets[0]?.imageIndexes).toEqual([0, 1])
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/request-inspected')).toHaveLength(1)
+    expect(events.flatMap(event => event.type === 'request/header' ? [event.data.reason] : [])).toEqual(['initial', 'series'])
+    expect(events.filter(event => event.type === 'turn/end').at(-1)?.data).toMatchObject({ reason: { kind: 'completed' } })
+  })
 })

@@ -141,7 +141,7 @@ loop 在发布工厂前等待必需的注册完成。它对模型选择和 inbox
 
 ### 原生生成准入与恢复
 
-对于提供预备检查的适配器，循环在发送前记录 `llm/request-inspected` 并调用 `agent/request-prepared`。插件可以压缩上下文并请求重新准备。不完整的原生生成先结算为助手尝试，再触发 `agent/response-incomplete`；其中的工具调用不会执行。恢复需要插件明确作出有界重试决定。普通适配器保持上游的部分输出语义。
+对于提供预备检查的适配器，循环在发送前记录 `llm/request-inspected` 并调用 `agent/request-prepared`；检查期间的适配器失败会进入 `agent/request-error`，以便图片省略等恢复插件修复表面并重试。插件可以压缩上下文并请求重新准备。不完整的原生生成先结算为助手尝试，再触发 `agent/response-incomplete`；其中的工具调用不会执行。恢复需要插件明确作出有界重试决定。普通适配器保持上游的部分输出语义。
 
 ## 模型体验
 

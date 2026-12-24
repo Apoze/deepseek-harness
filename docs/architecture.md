@@ -93,7 +93,7 @@ turn/start
      append entered messages as user/message; reconcile retained runtime context
      log request/header and request/context as needed
      derive and freeze model history from the log
-     prepared inspection -> agent/request-prepared
+     prepared inspection (failures -> agent/request-error) -> agent/request-prepared
      stream the bound prepared call -> llm/stream -> agent/assistant-stream start
        agent/assistant-stream chunk*
        assistant/message | assistant/attempt -> agent/assistant-stream end

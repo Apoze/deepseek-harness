@@ -3,7 +3,8 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmFailure, LlmRequestInspection } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -130,6 +131,122 @@ describe('generation recovery before tool execution', () => {
       await agent.whenIdle()
       expect(adapter.requests).toHaveLength(1)
       expect(agent.session.snapshotEvents().filter(e=>e.type==='turn/end').at(-1)?.data).toMatchObject({ reason:{ kind:'aborted' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('routes prepared inspection failures through agent/request-error and retries with a fresh prepared call', async () => {
+    const adapter = new MockAdapter([textResponse('recovered')])
+    const ctx = new Context()
+    for (const plugin of [
+      LlmRuntime, SessionStore, PersistedSessionDataService, SessionProjectionRegistry, SystemPrompt, ToolRuntime, AgentRegistry,
+    ]) {
+      await ctx.plugin(plugin)
+    }
+    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(AgentLoop, {})
+    let prepareCalls = 0
+    let inspections = 0
+    const prepare = adapter.prepareCall.bind(adapter)
+    const okInspection: LlmRequestInspection = {
+      instanceId: 'test', inputTokens: 10, contextWindow: 100000,
+      thinkingTokens: 0, thinkingClosureTokens: 0, maxOutputTokens: 1000,
+      contentReserve: 1000, safetyMargin: 100, compactionThreshold: 0.7,
+    }
+    adapter.prepareCall = async (...args) => {
+      prepareCalls += 1
+      return {
+        ...await prepare(...args),
+        inspect: async (_options: GenerateOptions) => {
+          inspections += 1
+          if (inspections === 1) {
+            throw new LlmError('images exceed budget', IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages: 10 })
+          }
+          if (inspections === 2) {
+            const foreign = Object.assign(new Error('foreign offload error'), {
+              code: IMAGE_OFFLOAD_REQUIRED_CODE,
+              failure: {
+                message: 'foreign offload error',
+                code: IMAGE_OFFLOAD_REQUIRED_CODE,
+                offloadImages: 5,
+              },
+            })
+            throw foreign
+          }
+          return okInspection
+        },
+      }
+    }
+    ctx.llm.registerAdapter(['mock'], adapter)
+    try {
+      const seen: LlmFailure[] = []
+      ctx.on('agent/request-error', async ({ failure }) => {
+        seen.push(failure)
+        return { kind: 'retry' }
+      })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('inspect-error-retry'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(prepareCalls).toBe(3)
+      expect(inspections).toBe(3)
+      expect(seen).toEqual([
+        expect.objectContaining({ code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: 10 }),
+        expect.objectContaining({ code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: 5 }),
+      ])
+      expect(adapter.requests).toHaveLength(1)
+      const events = agent.session.snapshotEvents()
+      expect(events.filter(e => e.type === 'llm/request-inspected')).toHaveLength(1)
+      expect(events.filter(e => e.type === 'assistant/attempt')).toHaveLength(0)
+      expect(events.filter(e => e.type === 'turn/end').at(-1)?.data).toMatchObject({ reason: { kind: 'completed' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('lets cancellation win over a retry returned during prepared inspection recovery and keeps unhandled failures terminal', async () => {
+    const adapter = new MockAdapter([textResponse('unused')])
+    const ctx = new Context()
+    for (const plugin of [
+      LlmRuntime, SessionStore, PersistedSessionDataService, SessionProjectionRegistry, SystemPrompt, ToolRuntime, AgentRegistry,
+    ]) {
+      await ctx.plugin(plugin)
+    }
+    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(AgentLoop, {})
+    const prepare = adapter.prepareCall.bind(adapter)
+    let inspections = 0
+    adapter.prepareCall = async (...args) => ({
+      ...await prepare(...args),
+      inspect: async () => {
+        inspections += 1
+        throw new LlmError('images exceed budget', IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages: 10 })
+      },
+    })
+    ctx.llm.registerAdapter(['mock'], adapter)
+    try {
+      const { agent: unhandled } = await ctx.agents.create({
+        sessionId: SessionId('inspect-error-unhandled'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      unhandled.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await unhandled.whenIdle()
+      expect(inspections).toBe(1)
+      expect(unhandled.session.snapshotEvents().filter(e => e.type === 'turn/end').at(-1)?.data).toMatchObject({
+        reason: { kind: 'error', error: { code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: 10 } },
+      })
+
+      ctx.on('agent/request-error', async ({ agent: subject }) => {
+        subject.cancel({ kind: 'user' })
+        return { kind: 'retry' }
+      })
+      const { agent: cancelled } = await ctx.agents.create({
+        sessionId: SessionId('inspect-error-cancel'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      cancelled.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await cancelled.whenIdle()
+      expect(inspections).toBe(2)
+      expect(adapter.requests).toHaveLength(0)
+      expect(cancelled.session.snapshotEvents().filter(e => e.type === 'turn/end').at(-1)?.data).toMatchObject({
+        reason: { kind: 'aborted', reason: { kind: 'user' } },
+      })
     } finally { await ctx.fiber.dispose() }
   })
 })

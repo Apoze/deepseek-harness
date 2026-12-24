@@ -141,7 +141,7 @@ The package-level contract is enough for most consumers; read these when you nee
 
 ### Native generation admission and recovery
 
-For adapters exposing prepared inspection, the loop records `llm/request-inspected` and invokes `agent/request-prepared` before dispatch. A plugin may compact the context and request a fresh preparation. Incomplete native generations settle as assistant attempts before `agent/response-incomplete`; their tool calls never execute. Recovery requires an explicit bounded plugin decision. Ordinary adapters retain upstream partial-output semantics.
+For adapters exposing prepared inspection, the loop records `llm/request-inspected` and invokes `agent/request-prepared` before dispatch; adapter failures during inspection enter `agent/request-error` so recovery plugins such as image offload can repair the surface and retry. A plugin may compact the context and request a fresh preparation. Incomplete native generations settle as assistant attempts before `agent/response-incomplete`; their tool calls never execute. Recovery requires an explicit bounded plugin decision. Ordinary adapters retain upstream partial-output semantics.
 
 ## Model Experience
 

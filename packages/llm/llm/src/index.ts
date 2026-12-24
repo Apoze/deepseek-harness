@@ -1006,7 +1006,16 @@ export class LlmRuntime extends TypertRemoteService {
       ...modelInfo.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: modelInfo.systemPromptUpdate },
       ...modelInfo.toolUpdate === undefined ? {} : { toolUpdate: modelInfo.toolUpdate },
       ...inspect === undefined ? {} : {
-        inspect: (options: GenerateOptions) => inspect(this.projectRequest(options, modelInfo, registration.adapter)),
+        inspect: async (options: GenerateOptions) => {
+          try {
+            return await inspect(this.projectRequest(options, modelInfo, registration.adapter))
+          } catch (error: unknown) {
+            if (options.signal?.aborted) throw error
+            throw error instanceof LlmError
+              ? error
+              : LlmError.fromFailure(normalizeLlmFailure(error), { cause: error })
+          }
+        },
       },
       stream: (options: GenerateOptions): AsyncIterable<StreamChunk> => {
         if (dispatched) {

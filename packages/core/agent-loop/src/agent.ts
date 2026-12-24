@@ -19,7 +19,7 @@ import type {
   IncompleteResponseAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, LlmRequestInspection, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
   LlmError,
   createAssistantMessage,
@@ -460,7 +460,29 @@ export class ReactLoopAgent implements Agent {
       }
       firstAttempt = false
       const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
-      const inspection = await preparedCall?.inspect?.(request)
+      let inspection: LlmRequestInspection | undefined
+      if (preparedCall?.inspect !== undefined) {
+        try {
+          inspection = await preparedCall.inspect(request)
+        } catch (error: unknown) {
+          signal.throwIfAborted()
+          if (!(error instanceof LlmError)) throw error
+          const action = await this.dispatch.waterfall(
+            'agent/request-error', {
+              turn,
+              step,
+              provider: request.provider,
+              failure: error.failure,
+              retryPolicy: preparedCall.retryPolicy,
+              signal,
+            },
+            () => Promise.resolve<RequestErrorAction>(undefined),
+          )
+          signal.throwIfAborted()
+          if (action?.kind === 'retry') continue
+          throw error
+        }
+      }
       if (inspection) this.session.append('llm/request-inspected', { turn, step, inspection })
       const admission = await this.dispatch.waterfall(
         'agent/request-prepared', { turn, step, request, inspection, signal },
