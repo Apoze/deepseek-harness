@@ -134,7 +134,7 @@ describe('generation recovery before tool execution', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('routes prepared inspection failures through agent/request-error and retries with a fresh prepared call', async () => {
+  it('routes prepared inspection failures through agent/request-finish and retries with a fresh prepared call', async () => {
     const adapter = new MockAdapter([textResponse('recovered')])
     const ctx = new Context()
     for (const plugin of [
@@ -179,8 +179,9 @@ describe('generation recovery before tool execution', () => {
     ctx.llm.registerAdapter(['mock'], adapter)
     try {
       const seen: LlmFailure[] = []
-      ctx.on('agent/request-error', async ({ failure }) => {
-        seen.push(failure)
+      ctx.on('agent/request-finish', async ({ reason }, next) => {
+        if (reason.kind !== 'error') return next()
+        seen.push(reason.failure)
         return { kind: 'retry' }
       })
       const { agent } = await ctx.agents.create({
@@ -197,7 +198,7 @@ describe('generation recovery before tool execution', () => {
       expect(adapter.requests).toHaveLength(1)
       const events = agent.session.snapshotEvents()
       expect(events.filter(e => e.type === 'llm/request-inspected')).toHaveLength(1)
-      expect(events.filter(e => e.type === 'assistant/attempt')).toHaveLength(0)
+      expect(events.filter(e => e.type === 'assistant/attempt')).toHaveLength(2)
       expect(events.filter(e => e.type === 'turn/end').at(-1)?.data).toMatchObject({ reason: { kind: 'completed' } })
     } finally { await ctx.fiber.dispose() }
   })
@@ -233,7 +234,8 @@ describe('generation recovery before tool execution', () => {
         reason: { kind: 'error', error: { code: IMAGE_OFFLOAD_REQUIRED_CODE, offloadImages: 10 } },
       })
 
-      ctx.on('agent/request-error', async ({ agent: subject }) => {
+      ctx.on('agent/request-finish', async ({ agent: subject, reason }, next) => {
+        if (reason.kind !== 'error') return next()
         subject.cancel({ kind: 'user' })
         return { kind: 'retry' }
       })
@@ -247,6 +249,48 @@ describe('generation recovery before tool execution', () => {
       expect(cancelled.session.snapshotEvents().filter(e => e.type === 'turn/end').at(-1)?.data).toMatchObject({
         reason: { kind: 'aborted', reason: { kind: 'user' } },
       })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('settles invalid_model_output exactly once and preserves maxTokens across inspect and stream', async () => {
+    const invalid: import('@deepseek-ai/dsh-llm').StreamChunk[] = [
+      { type: 'finish', reason: { kind: 'error', failure: { code: 'invalid_model_output', message: 'bad tool batch' } } },
+    ]
+    const adapter = new MockAdapter([invalid, textResponse('recovered')])
+    const ctx = await harness(adapter)
+    const inspectedMaxTokens: Array<number | undefined> = []
+    const basePrepare = adapter.prepareCall.bind(adapter)
+    adapter.prepareCall = async (...args) => {
+      const call = await basePrepare(...args)
+      return {
+        ...call,
+        model: { ...call.model, context: { contextWindow: 100000 } },
+        inspect: async (options: GenerateOptions) => {
+          inspectedMaxTokens.push(options.maxTokens)
+          return {
+            instanceId: 'test', inputTokens: 10, contextWindow: 100000,
+            thinkingTokens: 0, thinkingClosureTokens: 0, maxOutputTokens: 1000,
+            contentReserve: 1000, safetyMargin: 100, compactionThreshold: 0.7,
+          }
+        },
+      }
+    }
+    try {
+      ctx.on('agent/response-incomplete', async ({ agent, attemptSeq }) => {
+        expect(agent.session.snapshotEvents().find(e => e.seq === attemptSeq)?.type).toBe('assistant/attempt')
+        return { kind: 'retry', context: createUserMessage({ content: [{ type: 'text', text: 'Retry valid tool call.' }], source: { kind: 'user' } }) }
+      })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('invalid-output-single-attempt'),
+        agentOptions: { provider: 'mock', model: 'mock', maxTokens: 100000 },
+      })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      const events = agent.session.snapshotEvents()
+      expect(events.filter(e => e.type === 'assistant/attempt')).toHaveLength(1)
+      expect(events.filter(e => e.type === 'agent/generation-recovery')).toHaveLength(1)
+      expect(inspectedMaxTokens).toEqual([100000, 100000])
+      expect(adapter.requests.map(r => r.maxTokens)).toEqual([100000, 100000])
     } finally { await ctx.fiber.dispose() }
   })
 })

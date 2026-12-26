@@ -24,6 +24,7 @@
   ],
   "references": [
     { "path": "../../packages/experimental/auto-review" },
+    { "path": "../../packages/experimental/webworker-runtime" },
     {
       "path": "../../packages/client/store"
     },
@@ -31,7 +32,7 @@
       "path": "../../packages/client/web"
     },
     {
-      "path": "../../packages/client/modules"
+      "path": "../../packages/client/modules/tsconfig.host.json"
     },
     {
       "path": "../../packages/test-support/client-runtime"

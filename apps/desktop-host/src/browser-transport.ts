@@ -70,7 +70,11 @@ export function installDesktopBrowserTransport(ctx: Context, send: (message: obj
           const action = parseBrowserAction(args)
           const fileScope = await scope.workspaceFiles.scopeOf(sessionId, signal)
           if (!fileScope) throw new Error('Desktop browser session unavailable')
-          const address = (path: string): string => fileAddressFor(sessionId, fileScope.workspaceRoot, path)
+          const localRoot = fileScope.roots.find(root => root.host.kind === 'local')?.rootDir
+          const address = (path: string): string => {
+            if (localRoot === undefined) throw new Error('Choose an accessible local file from this conversation.')
+            return fileAddressFor(sessionId, localRoot, path)
+          }
           const files = action.action === 'files.upload' || action.action === 'files.drop'
             ? await Promise.all(action.paths.map(async (path) => {
               const file = await localDragResource(scope, address(path), signal, 5 * 1024 * 1024)

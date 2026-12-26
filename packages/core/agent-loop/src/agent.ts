@@ -15,7 +15,7 @@ import type {
   ModelSelectionProjectionState,
   InboxTarget,
   PreStepDecision,
-  RequestErrorAction,
+  RequestFinishAction,
   IncompleteResponseAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
@@ -185,6 +185,11 @@ export class ReactLoopAgent implements Agent {
 
   inject(input: UserMessage): void {
     this.send(input, 'next-step', false)
+  }
+
+  wake(): void {
+    if (!this.inbox.hasPending || this.lifetimeSignal.aborted) return
+    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted)
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
@@ -462,34 +467,62 @@ export class ReactLoopAgent implements Agent {
       const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
       let inspection: LlmRequestInspection | undefined
       if (preparedCall?.inspect !== undefined) {
+        const inspectStartTime = Date.now()
         try {
           inspection = await preparedCall.inspect(request)
         } catch (error: unknown) {
           signal.throwIfAborted()
           if (!(error instanceof LlmError)) throw error
-          const action = await this.dispatch.waterfall(
-            'agent/request-error', {
+          const inspectEndTime = Math.max(inspectStartTime, Date.now())
+          const reason = { kind: 'error' as const, failure: error.failure }
+          const failed = new AssistantStreamAttempt(
+            this.session.id,
+            ++this.assistantAttemptCounter,
+            () => ++this.assistantStreamRevision,
+            turn,
+            step,
+            (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
+          )
+          failed.start()
+          failed.push({ type: 'finish', reason })
+          failed.settle(
+            'assistant/attempt',
+            () => this.session.append('assistant/attempt', { turn, step, stream: failed.stream }).seq,
+          )
+          const inspectAction = await this.dispatch.waterfall(
+            'agent/request-finish', {
               turn,
               step,
-              provider: request.provider,
-              failure: error.failure,
+              attemptId: failed.attemptId,
+              config,
+              reason,
+              startTime: inspectStartTime,
+              endTime: inspectEndTime,
               retryPolicy: preparedCall.retryPolicy,
               signal,
             },
-            () => Promise.resolve<RequestErrorAction>(undefined),
+            () => Promise.resolve<RequestFinishAction>(undefined),
           )
           signal.throwIfAborted()
-          if (action?.kind === 'retry') continue
+          if (inspectAction?.kind === 'retry') {
+            await inspectAction.beforeResend?.()
+            signal.throwIfAborted()
+            continue
+          }
           throw error
         }
       }
       if (inspection) this.session.append('llm/request-inspected', { turn, step, inspection })
       const admission = await this.dispatch.waterfall(
         'agent/request-prepared', { turn, step, request, inspection, signal },
-        () => Promise.resolve<RequestErrorAction>(undefined),
+        () => Promise.resolve<RequestFinishAction>(undefined),
       )
       signal.throwIfAborted()
-      if (admission?.kind === 'retry') continue
+      if (admission?.kind === 'retry') {
+        await admission.beforeResend?.()
+        signal.throwIfAborted()
+        continue
+      }
       const live = new AssistantStreamAttempt(
         this.session.id,
         ++this.assistantAttemptCounter,
@@ -499,7 +532,10 @@ export class ReactLoopAgent implements Agent {
         (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
       )
       let started = false
+      let action: RequestFinishAction
+      let settledAttemptSeq: import('@deepseek-ai/dsh-session').SessionSeq | undefined
       try {
+        const startTime = Date.now()
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
         live.start()
@@ -508,9 +544,36 @@ export class ReactLoopAgent implements Agent {
           signal.throwIfAborted()
           live.push(chunk)
         }
+        const endTime = Math.max(startTime, Date.now())
+        signal.throwIfAborted()
+        const finish = live.finish
+        if (finish.kind === 'error' || finish.kind === 'aborted') {
+          live.settle(
+            'assistant/attempt',
+            () => {
+              settledAttemptSeq = this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq
+              return settledAttemptSeq
+            },
+          )
+        }
+        action = await this.dispatch.waterfall(
+          'agent/request-finish', {
+            turn,
+            step,
+            attemptId: live.attemptId,
+            config,
+            reason: finish,
+            ...live.usage === undefined ? {} : { usage: live.usage },
+            startTime,
+            endTime,
+            retryPolicy: preparedCall?.retryPolicy,
+            signal,
+          },
+          () => Promise.resolve<RequestFinishAction>(undefined),
+        )
         signal.throwIfAborted()
       } catch (error: unknown) {
-        if (!started) throw error
+        if (!started || live.ended) throw error
         try {
           if (signal.aborted) {
             const content = live.interruptedBlocks()
@@ -552,49 +615,46 @@ export class ReactLoopAgent implements Agent {
         throw error
       }
       try {
+        if (action?.kind === 'retry') {
+          if (!live.ended) {
+            live.settle(
+              'assistant/attempt',
+              () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+            )
+          }
+          signal.throwIfAborted()
+          await action.beforeResend?.()
+          signal.throwIfAborted()
+          continue
+        }
         const finish = live.finish
         const invalidOutput = finish.kind === 'error' && finish.failure.code === 'invalid_model_output'
         if (preparedCall?.inspect && (finish.kind === 'max-tokens' || invalidOutput)) {
-          let attemptSeq!: import('@deepseek-ai/dsh-session').SessionSeq
-          live.settle('assistant/attempt', () => {
-            attemptSeq = this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq
-            return attemptSeq
-          })
-          const action = await this.dispatch.waterfall(
+          let attemptSeq: import('@deepseek-ai/dsh-session').SessionSeq
+          if (settledAttemptSeq !== undefined) {
+            attemptSeq = settledAttemptSeq
+          } else {
+            let committed!: import('@deepseek-ai/dsh-session').SessionSeq
+            live.settle('assistant/attempt', () => {
+              committed = this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq
+              return committed
+            })
+            attemptSeq = committed
+          }
+          const recovery = await this.dispatch.waterfall(
             'agent/response-incomplete', { turn, step, attemptSeq, finish, usage: live.usage, request, inspection, signal },
             () => Promise.resolve<IncompleteResponseAction>(undefined),
           )
           signal.throwIfAborted()
-          if (action?.kind === 'retry') {
-            this.session.append('agent/generation-recovery', { turn, step, attemptSeq, ...action.context ? { context: action.context } : {} })
-            if (action.context) this.session.append('user/message', action.context, { surfaceOp: 'append' })
+          if (recovery?.kind === 'retry') {
+            this.session.append('agent/generation-recovery', { turn, step, attemptSeq, ...recovery.context ? { context: recovery.context } : {} })
+            if (recovery.context) this.session.append('user/message', recovery.context, { surfaceOp: 'append' })
             continue
           }
           if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
           throw LlmError.fromFailure(finish.failure)
         }
-        if (finish.kind === 'error' || finish.kind === 'aborted') {
-          live.settle(
-            'assistant/attempt',
-            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-          )
-          const action = await this.dispatch.waterfall(
-            'agent/request-error', {
-              turn,
-              step,
-              provider: request.provider,
-              failure: finish.failure,
-              retryPolicy: preparedCall?.retryPolicy,
-              signal,
-            },
-            () => Promise.resolve<RequestErrorAction>(undefined),
-          )
-          signal.throwIfAborted()
-          if (action?.kind !== 'retry') {
-            throw LlmError.fromFailure(finish.failure)
-          }
-          continue
-        }
+        if (finish.kind === 'error' || finish.kind === 'aborted') throw LlmError.fromFailure(finish.failure)
 
         const message = createAssistantMessage({
           content: live.blocks(),

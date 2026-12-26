@@ -74,9 +74,27 @@ def install_cua(app, metadata, package):
     if not re.fullmatch(r"[a-f0-9]{64}", generation):
         raise ValueError("Invalid Computer Use receipt")
     helper = root / generation / "DSH Computer Use.app"
+    # Verify complete helper digest matching scripts/cua-helper/payload.ts readCuaApplication().
+    files = sorted(
+        p.relative_to(helper).as_posix()
+        for p in helper.rglob("*")
+        if p.is_file() and not p.is_symlink()
+    )
+    digest = hashlib.sha256()
+    for rel in files:
+        file_path = helper / rel
+        digest.update(f"{rel}\0".encode("utf-8"))
+        digest.update(hashlib.sha256(file_path.read_bytes()).digest())
+        digest.update(bytes([1 if (file_path.stat().st_mode & 0o111) else 0]))
+    if digest.hexdigest() != generation:
+        raise ValueError("Computer Use helper digest mismatch against current.json")
     requirement = 'anchor apple generic and identifier "com.deepseek.harness.computer-use" and certificate leaf[subject.OU] = "NAN929V4UM"'
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R=" + requirement, helper], check=True)
-    subprocess.run(["/usr/bin/lipo", "-verify_arch", architecture, helper / "Contents/MacOS/dsh-cua-native"], check=True)
+    for rel_exec in ("Contents/MacOS/dsh-cua-native", "Contents/Helpers/dsh-app-cast-helper"):
+        exec_path = helper / rel_exec
+        if not exec_path.is_file() or not (exec_path.stat().st_mode & 0o111):
+            raise ValueError(f"Missing or non-executable CUA binary: {rel_exec}")
+        subprocess.run(["/usr/bin/lipo", "-verify_arch", architecture, exec_path], check=True)
 
 
 def main():
